@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: Potato
+## Notes: Holds your FPS by tweaking graphics settings around your own baseline. /potato snap
+## Author: Petar Petrov
+## SavedVariables: PotatoDB
+Potato.lua
