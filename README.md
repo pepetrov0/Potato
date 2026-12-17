@@ -10,7 +10,7 @@ FPS drops, then puts them back.
 
 ## Features
 
-- 📍 **Per-location settings** – saved per subzone and group size (solo, party, 10 or 25 raid), with the zone as fallback
+- 📍 **Per-location settings** – saved per subzone, plus group size (solo, party, 10 or 25 raid) inside instances, with the zone as fallback; you choose whether a change covers the subzone, the zone, or replaces its subzones
 - ✋ **You stay in charge** – nothing changes on its own except on arrival; change a setting and Potato saves it for that place
 - ⚔️ **Combat particles** – lowered only when FPS drops, restored when the fight ends
 - 🖼 **View distance asks first** – raising it shows a loading screen, so Potato asks and never does it in or just after combat
@@ -43,7 +43,8 @@ Managed settings: clutter density and radius, particles, shadows, environment de
 
 ## How it works
 
-- Change a setting anywhere and the difference from the baseline is saved for that place.
+- Change a setting anywhere and the difference from the baseline is saved for that subzone, then Potato asks whether the zone should use it too:
+  **Subzone and zone**, **Subzone only** (also what Escape and the timeout do), or **Zone, drop subzones** (the zone takes this subzone's settings and the zone's other subzones are forgotten, for the same group size).
 - Arriving at a place loads its settings, else the zone's, else the baseline.
 - In combat only particles change: nothing at 60 FPS or above, one level at a time from 30 to 60, straight to the lowest below 30. They are restored afterwards.
 - If a place's view distance is higher than the current one, Potato asks before raising it, asks again after a minute if you decline, and waits out combat plus the minute after it.
