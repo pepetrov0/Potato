@@ -13,7 +13,7 @@ local SETTINGS = {
 	{ "groundEffectDensity", "clutter density", { 16, 24, 48, 56, 64 }, PRESETS },
 	{ "groundEffectDist", "clutter radius", { 70, 80, 120, 130, 140 }, PRESETS },
 	{ "particleDensity", "particles", { 0.1, 0.4, 0.6, 0.8, 1 }, PRESETS },
-	{ "extShadowQuality", "shadows", { 0, 1, 2, 4, 5 }, PRESETS },
+	{ "extShadowQuality", "shadows", { 0, 0, 1, 4, 5 }, PRESETS },
 	{ "environmentDetail", "environment detail", { 0.5, 0.75, 1, 1.25, 1.5 }, PRESETS },
 	{ "farclip", "view distance", { 177, 507, 727, 1057, 1277 }, PRESETS, loads = true },
 }
