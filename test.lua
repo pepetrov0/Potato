@@ -3,7 +3,11 @@ local cvars = { groundEffectDensity = "56", groundEffectDist = "130", particleDe
 local scripts, fps, chat, popups, now, combat = {}, 100, {}, 0, 0, false
 local zone, sub, raid = "Orgrimmar", "Valley of Strength", 0
 function GetCVar(n) return cvars[n] end
-function SetCVar(n, v) cvars[n] = tostring(v) end
+local raises = 0
+function SetCVar(n, v)
+  if n == "farclip" and tonumber(v) > tonumber(cvars[n]) then raises = raises + 1 end
+  cvars[n] = tostring(v)
+end
 function GetFramerate() return type(fps) == "function" and fps() or fps end
 function GetRealZoneText() return zone end
 function GetSubZoneText() return sub end
@@ -87,6 +91,25 @@ view.OnAccept(); run(3); assert(v("farclip") == 1277 and popups == 3)
 go("The Drag"); assert(v("farclip") == 727, "lowering needs no question")
 chat = {}; slash(""); assert(chat[1]:find("Orgrimmar, The Drag, solo (saved for this spot)", 1, true), chat[1])
 assert(chat[1]:find("View distance: Good", 1, true), chat[1])
+-- tune viewdistance: only lowers, stops at the first level that holds the target, raises at most once
+fight(false); now = now + 100; run(3); slash("forget all"); slash("target 60"); raises = 0
+cvars.farclip = "1277"; run(3); slash("snap")
+fps = function() local f = v("farclip"); return f >= 1057 and 40 or f >= 727 and 50 or f >= 507 and 70 or 90 end
+tunePopup = false; slash("tune viewdistance"); run(400)
+assert(v("farclip") == 507 and tunePopup and raises == 0, "lowered one level at a time, no raise")
+StaticPopupDialogs.POTATO_TUNE.OnAccept(); run(3)
+assert(PotatoDB.places["Orgrimmar|The Drag|solo"].farclip == 507 and raises == 0 and v("farclip") == 507, "saved")
+-- declining raises it back, once
+slash("forget"); cvars.farclip = "1277"; run(3); raises = 0
+slash("tune viewdistance"); run(400); assert(v("farclip") == 507)
+StaticPopupDialogs.POTATO_TUNE.OnCancel(); assert(v("farclip") == 1277 and raises == 1, "one raise to undo")
+-- already fine: nothing is changed
+fps = 90; slash("tune viewdistance"); run(100); assert(v("farclip") == 1277 and raises == 1)
+-- a fight while the answer is open never raises it; the usual question follows
+fps = function() return v("farclip") >= 727 and 50 or 90 end
+cvars.farclip = "1277"; run(3); slash("tune viewdistance"); run(300); local lowered = v("farclip")
+fight(true); assert(v("farclip") == lowered and raises == 1, "no raise in combat")
+fps = 100; fight(false); now = now + 100; popups = 0; run(70); assert(popups >= 1, "asked later")
 slash("off"); assert(v("farclip") == 1277)
 slash("dump 2")
 print("ok")

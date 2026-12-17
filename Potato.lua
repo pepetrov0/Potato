@@ -26,7 +26,7 @@ local PARTICLES = SETTINGS[3]
 local expected = {} -- what Potato last set or accepted; anything else is the player's change
 local seen = {} -- last tick's readings, so a slider still being dragged is not saved
 local here -- the location whose settings are applied
-local arrived, viewWaiting, asking, combatEnded, tune, restoreTo, recommendation
+local arrived, viewWaiting, asking, combatEnded, tune, tuneKind, restoreTo, recommendation
 local nextAsk = 0
 local tick, slow, cooldown, raisedFrom = 0, 0, 0, nil
 local logSum, logCount, logMin = 0, 0, nil
@@ -263,11 +263,55 @@ local function findSettings(floor)
 	return fps
 end
 
+-- view distance only ever goes down while tuning: raising shows a loading screen, so the one raise
+-- that may be needed (declining the result) is left to the end
+local function findViewDistance(floor)
+	local function reading()
+		for _ = 1, SETTLE do coroutine.yield() end
+		local sum = 0
+		for _ = 1, MEASURE do sum = sum + coroutine.yield() end
+		return sum / MEASURE
+	end
+	local view
+	for _, s in ipairs(SETTINGS) do
+		if s.loads then view = s end
+	end
+	local fps = reading()
+	while fps < floor do
+		local level = nextLevel(view, -1)
+		if not level then break end
+		put(view, level)
+		fps = reading()
+		-- a pass is confirmed by a second reading, so noise does not stop the search too early
+		if fps >= floor then fps = math.min(fps, reading()) end
+	end
+	return fps
+end
+
+-- hands view distance back after a lowered try; raising it is the one thing that shows a loading screen
+local function giveBackView(old)
+	for _, s in ipairs(SETTINGS) do
+		if s.loads and old > read(s) + 0.006 then
+			if frozen() then
+				expected[s[1]], viewWaiting, nextAsk = read(s), true, 0
+			else
+				put(s, old)
+			end
+		end
+	end
+end
+
 local function stopTuning()
 	if not tune then return end
 	tune = nil
 	for _, s in ipairs(SETTINGS) do
-		if restoreTo[s[1]] then put(s, restoreTo[s[1]]) end
+		local old = restoreTo[s[1]]
+		if old and s.loads and old > read(s) + 0.006 then
+			-- no loading screen unasked: the usual question brings it back
+			expected[s[1]], viewWaiting, nextAsk = read(s), true, 0
+		elseif old then
+			put(s, old)
+		end
 	end
 	say("Stopped; settings are back as they were.")
 end
@@ -277,6 +321,22 @@ local function tuneStep(fps)
 	if not ok then
 		stopTuning()
 		say("Tuning failed: " .. tostring(result))
+	elseif coroutine.status(tune) == "dead" and tuneKind == "view" then
+		tune = nil
+		local s, old
+		for _, candidate in ipairs(SETTINGS) do
+			if candidate.loads then s, old = candidate, restoreTo[candidate[1]] end
+		end
+		if same(read(s), old) then
+			return say(string.format("%.0f FPS with view distance %s: nothing to lower.", result, word(s, old)))
+		elseif result < floorFPS() then
+			giveBackView(old)
+			return say(string.format("Even the lowest view distance gives %.0f FPS here, so it is not the limit; it stays %s.", result, word(s, old)))
+		end
+		local value = rounded(read(s))
+		recommendation = { key = here[1], zoneKey = here[2], values = { [s[1]] = value }, restore = old }
+		say(string.format("Recommended here (%.0f FPS). View distance: %s -> %s.", result, word(s, old), word(s, value)))
+		StaticPopup_Show("POTATO_TUNE", string.format("%s: %s -> %s\n\n(it is lowered now; No raises it back, with a loading screen)", name(s), word(s, old), word(s, value)))
 	elseif coroutine.status(tune) == "dead" then
 		tune = nil
 		local values, changes, list = {}, {}, {}
@@ -317,7 +377,11 @@ StaticPopupDialogs["POTATO_TUNE"] = {
 		end
 		say("Settings saved for " .. placeName(r.key) .. ".")
 	end,
-	OnCancel = function() recommendation = nil end,
+	OnCancel = function()
+		local r = recommendation
+		recommendation = nil
+		if r and r.restore then giveBackView(r.restore) end
+	end,
 	timeout = 60,
 	whileDead = 1,
 	hideOnEscape = 1,
@@ -387,18 +451,22 @@ end
 
 local commands = {
 	snap = snap,
-	tune = function()
-		if PotatoDB.off or InCombatLockdown() then return say("Tuning needs Potato on and no combat.") end
+	tune = function(argument)
+		local view = argument == "viewdistance"
+		if PotatoDB.off or (view and frozen()) or InCombatLockdown() then
+			return say("Tuning needs Potato on and no combat" .. (view and ", nor the minute after one." or "."))
+		end
 		stopTuning()
 		keepChanges(false)
-		restoreTo = {}
+		restoreTo, tuneKind = {}, view and "view" or "settings"
 		for _, s in ipairs(SETTINGS) do
-			if not s.loads then restoreTo[s[1]] = read(s) end
+			if (s.loads and true or false) == view then restoreTo[s[1]] = read(s) end
 		end
 		local floor = floorFPS()
-		tune = coroutine.create(function() return findSettings(floor) end)
+		tune = coroutine.create(function() return (view and findViewDistance or findSettings)(floor) end)
 		coroutine.resume(tune)
-		say(string.format("Finding settings for %d FPS here. Stand still; this takes a minute or more.", PotatoDB.target or TARGET))
+		say(string.format("Finding %s for %d FPS here. Stand still; this takes a few minutes.",
+			view and "a view distance" or "settings", PotatoDB.target or TARGET))
 	end,
 	forget = function(argument)
 		local key, zoneKey = location()
@@ -449,7 +517,7 @@ SlashCmdList["POTATO"] = function(msg)
 		list[#list + 1] = name(s) .. ": " .. word(s, values[s[1]])
 	end
 	say(string.format("%s (%s)%s. %s.", placeName(key), source, PotatoDB.off and ", Potato is off" or "", table.concat(list, ", ")))
-	say(string.format("Target %s FPS. /potato tune | target <fps> | snap | forget [all] | on | off | dump [lines]",
+	say(string.format("Target %s FPS. /potato tune [viewdistance] | target <fps> | snap | forget [all] | on | off | dump [lines]",
 		PotatoDB.target or TARGET))
 end
 
@@ -473,6 +541,7 @@ frame:SetScript("OnEvent", function(_, event)
 		stopTuning()
 		hideViewQuestion()
 		if recommendation then
+			if recommendation.restore then giveBackView(recommendation.restore) end -- waits for the question
 			recommendation = nil
 			StaticPopup_Hide("POTATO_TUNE")
 		end
