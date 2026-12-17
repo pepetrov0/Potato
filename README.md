@@ -1,29 +1,58 @@
-# Potato
+# 🥔 Potato
 
-A World of Warcraft 3.3.5a addon that keeps your graphics settings per location.
+> Graphics settings per location for World of Warcraft: Wrath of the Lich King (3.3.5a)
+
+[Features](#features) • [Installation](#installation) • [Usage](#usage) • [How it works](#how-it-works)
+
+Potato remembers the graphics settings you want in each place. Set them once where you
+stand, and they come back whenever you return. In combat it lowers particles only if your
+FPS drops, then puts them back.
+
+## Features
+
+- 📍 **Per-location settings** – saved per subzone and group size (solo, party, 10 or 25 raid), with the zone as fallback
+- ✋ **You stay in charge** – nothing changes on its own except on arrival; change a setting and Potato saves it for that place
+- ⚔️ **Combat particles** – lowered only when FPS drops, restored when the fight ends
+- 🖼 **View distance asks first** – raising it shows a loading screen, so Potato asks and never does it in or just after combat
+
+Managed settings: clutter density and radius, particles, shadows, environment detail, view distance.
+
+## Installation
+
+1. Copy the `Potato` folder to your `Interface\AddOns` directory:
+
+   ```
+   WoW/Interface/AddOns/Potato/
+   ```
+
+2. Restart the game client.
+3. Set your graphics the way you like them and type `/potato snap` to save them as your baseline.
+
+> [!NOTE]
+> Requires the WotLK 3.3.5a client (interface version 30300).
+
+## Usage
+
+| Command | Description |
+|---|---|
+| `/potato` | Show the settings saved for this place |
+| `/potato snap` | Save the current settings as the baseline |
+| `/potato forget` | Drop this place's settings |
+| `/potato forget all` | Drop every place's settings |
+| `/potato on` \| `off` | Start or stop; `off` restores the baseline |
 
 ## How it works
 
-- `/potato snap` saves your baseline: clutter density and radius, particles, shadows, environment detail, view distance.
-- Change a setting anywhere and the difference from the baseline is saved for that place (subzone and group size).
+- Change a setting anywhere and the difference from the baseline is saved for that place.
 - Arriving at a place loads its settings, else the zone's, else the baseline.
-- `/potato tune` finds settings that hold the target FPS where you stand, and saves them if you accept.
-- In combat only particles are changed: nothing at 60 or above, a level at a time from 30 to 60, straight to the lowest below 30. They are restored afterwards.
-- Raising view distance shows a loading screen, so it asks first, again after a minute on "No", and never in or just after combat. `tune` does not change it, only `tune viewdistance` does.
+- In combat only particles change: nothing at 60 FPS or above, one level at a time from 30 to 60, straight to the lowest below 30. They are restored afterwards.
+- If a place's view distance is higher than the current one, Potato asks before raising it, asks again after a minute if you decline, and waits out combat plus the minute after it.
 
-## Commands
-
-| Command | What it does |
-|---|---|
-| `/potato` | Show the settings saved for this place |
-| `/potato tune` | Find and recommend settings for this place |
-| `/potato tune viewdistance` | Lower view distance one level at a time until the target holds; raises at most once, if you decline |
-| `/potato target <20-200>` | FPS `tune` aims for, default 60 |
-| `/potato snap` | Save the current settings as the baseline |
-| `/potato forget` / `forget all` | Drop this place's (or every place's) settings |
-| `/potato on` / `off` | Start or stop (`off` restores the baseline) |
-| `/potato dump [lines]` | Print the latest FPS log entries, default 20 |
+> [!TIP]
+> Lowering view distance needs no question, only raising it does.
 
 ## Test
 
-    lua5.1 test.lua
+```
+lua5.1 test.lua
+```

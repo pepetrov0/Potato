@@ -1,6 +1,7 @@
 ## Interface: 30300
 ## Title: Potato
-## Notes: Remembers graphics settings per location. /potato snap saves your baseline.
+## Notes: Remembers graphics settings per location and lowers particles in combat when FPS drops. /potato snap saves your baseline.
 ## Author: Petar Petrov
+## Version: 1.0.0
 ## SavedVariables: PotatoDB
 Potato.lua
