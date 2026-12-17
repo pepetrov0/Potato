@@ -1,7 +1,10 @@
--- lower below the target (/potato fps), raise above target + HEADROOM
-local TARGET, HEADROOM = 60, 20
+-- lower below the minimum (/potato min); raise when the next notch should still leave MARGIN above it,
+-- or, until that setting's cost is learned, above minimum + HEADROOM. At the cap (/potato cap) is always spare
+local TARGET, HEADROOM, MARGIN = 60, 20, 5
+local CAP, CAP_SLACK, CAP_MAX = 100, 2, 300
+local BAD_SHARE = 0.7 -- share of the tolerance window below the minimum that lowers
 local TARGET_MIN, TARGET_MAX = 20, 200
--- seconds of low FPS before lowering (/potato tolerance); raising waits twice as long
+-- window judged before lowering (/potato tolerance); raising waits twice as long
 local TOLERANCE, TOLERANCE_MAX = 30, 120
 -- a big miss is acted on quickly: below target * URGENT_LOW, or above target * URGENT_HIGH
 local URGENT_LOW, URGENT_HIGH = 2 / 3, 1.5
@@ -58,7 +61,7 @@ local combatEnded
 local forget -- combat ended, search bounds not yet cleared
 local pending -- one of them is waiting for that pause to end
 local noticed -- a manual change has been announced
-local wait, tick, low, high = GRACE, 0, 0, 0
+local wait, tick, window, high = GRACE, 0, {}, 0
 local urgentLow, urgentHigh = 0, 0
 local logTime, logSum, logCount, logMin = 0, 0, 0, nil
 
@@ -141,14 +144,15 @@ local function frozen()
 	return InCombatLockdown() or (combatEnded ~= nil and GetTime() - combatEnded < COMBAT_PAUSE)
 end
 
-local function apply()
+local function apply(mayLoad)
 	local changes = {}
-	noticed, pending = false, false
+	noticed = false
+	if mayLoad then pending = false end
 	local hold = frozen()
 	for _, s in ipairs(SETTINGS) do
 		local value, changed, old = s.ladder[s.index]
-		if hold and LOADS[s[1]] and value > tonumber(GetCVar(s[1])) + 0.006 then
-			pending = true
+		if LOADS[s[1]] and value > tonumber(GetCVar(s[1])) + 0.006 and (hold or not mayLoad) then
+			pending = pending or mayLoad
 		else
 			changed, old = set(s[1], value)
 		end
@@ -157,30 +161,123 @@ local function apply()
 	return table.concat(changes, ", ")
 end
 
+-- learning: how much FPS one notch of each setting is worth, in and out of combat
+local SETTLE, MEASURE, TRUSTED_AFTER, MEMORY = 2, 4, 5, 20 -- settle + measure must fit a quick reaction
+local recent, peak, meter = {}, 0, 0
+local trial -- the change being measured
+
+local function mean(list)
+	local sum = 0
+	for _, x in ipairs(list) do sum = sum + x end
+	return sum / #list
+end
+
+local function groupSize()
+	local raid = GetNumRaidMembers()
+	if raid > 15 then return "raid25" end
+	if raid > 0 then return "raid10" end
+	return GetNumPartyMembers() > 0 and "party" or "solo"
+end
+
+-- where a measurement applies, broadest first: combat state, group, zone or instance, spot in it
+local function keysFor(state)
+	local keys = { state }
+	for _, part in ipairs({ groupSize(), GetRealZoneText() or "", GetSubZoneText() or "" }) do
+		table.insert(keys, keys[#keys] .. "|" .. part)
+	end
+	return keys
+end
+
+local function context()
+	return InCombatLockdown() and "combat" or "calm"
+end
+
+-- the most specific entry for a setting that has been measured often enough
+local function learnedFor(state, name)
+	local keys = keysFor(state)
+	for i = #keys, 1, -1 do
+		local entry = (PotatoDB.learned[keys[i]] or {})[name]
+		if entry and entry.n >= TRUSTED_AFTER then return entry end
+	end
+end
+
+-- the default order, with the settings measured often enough re-ranked by what they bought
+local function orderFor(state)
+	local order, slots, known = {}, {}, {}
+	for i, n in ipairs(ORDER[state]) do
+		order[i] = n
+		local entry = not LOADS[SETTINGS[n][1]] and learnedFor(state, SETTINGS[n][1])
+		if entry then
+			table.insert(slots, i)
+			table.insert(known, { n = n, gain = entry.gain, rank = i })
+		end
+	end
+	table.sort(known, function(a, b)
+		if a.gain ~= b.gain then return a.gain > b.gain end
+		return a.rank < b.rank
+	end)
+	for i, slot in ipairs(slots) do order[slot] = known[i].n end
+	return order
+end
+
+local function measure(fps)
+	peak = math.max(peak, fps)
+	table.insert(recent, fps)
+	if #recent > MEASURE then table.remove(recent, 1) end
+	if not trial then return end
+	trial.age = trial.age + 1
+	-- combat, group or place changed: the two readings are not comparable
+	local keys = keysFor(context())
+	if trial.keys[#trial.keys] ~= keys[#keys] then trial = nil return end
+	if trial.age < SETTLE + MEASURE then return end
+	local after = mean(recent)
+	-- both readings at the FPS ceiling say nothing about the setting
+	if math.min(trial.before, after) < peak - 1 then
+		local lighter, heavier = after, trial.before
+		if not trial.down then lighter, heavier = trial.before, after end
+		for _, key in ipairs(trial.keys) do
+			PotatoDB.learned[key] = PotatoDB.learned[key] or {}
+			local entry = PotatoDB.learned[key][trial.setting] or { n = 0, gain = 0 }
+			entry.n = math.min(entry.n + 1, MEMORY)
+			entry.gain = entry.gain + ((lighter - heavier) / heavier / trial.notches - entry.gain) / entry.n
+			PotatoDB.learned[key][trial.setting] = entry
+		end
+	end
+	trial = nil
+end
+
 -- the next setting to move one notch down or up, by what is likely costing FPS right now
-local function pick(down)
-	local order = InCombatLockdown() and ORDER.combat or ORDER.calm
-	local hold = frozen()
+local function pick(down, urgent)
+	local order = orderFor(context())
 	-- first undo what differs from the baseline in the opposite direction, then go past it
 	for pass = 1, 2 do
 		for n = 1, #order do
 			local s = SETTINGS[order[down and n or #order + 1 - n]]
 			if down then
-				if s.index > (pass == 1 and s.base or 1) then return s end
-			elseif not (hold and LOADS[s[1]]) then
+				-- view distance is the last resort: never on a quick reaction
+				if not (urgent and LOADS[s[1]]) and s.index > (pass == 1 and s.base or 1) then return s end
+			elseif not LOADS[s[1]] then -- raising it is the player's call
 				if s.index < (pass == 1 and s.base or #s.ladder) then return s end
 			end
 		end
 	end
 end
 
-local function move(target, verb, fps, cooldown)
+local function move(target, verb, fps, cooldown, urgent)
+	local first, notches = nil, 0
 	while position ~= target do
 		local down = target < position
-		local s = pick(down)
-		if not s then break end
+		local s = pick(down, urgent)
+		-- one setting per change, so its effect on FPS can be measured
+		if not s or (first and s ~= first) then break end
+		first, notches = s, notches + 1
 		s.index = s.index + (down and -1 or 1)
 		position = position + (down and -1 or 1)
+	end
+	if not first and verb ~= "Restored" then return end
+	trial = nil
+	if first and #recent == MEASURE then
+		trial = { setting = first[1], notches = notches, down = verb == "Lowered", keys = keysFor(context()), before = mean(recent), age = 0 }
 	end
 	local changes = apply()
 	local text = string.format("%s (%.0f FPS). %s.", verb, fps, changes)
@@ -188,21 +285,93 @@ local function move(target, verb, fps, cooldown)
 		record(text)
 		say(text)
 	end
-	low, high, wait = 0, 0, cooldown or COOLDOWN
+	window, high, wait = {}, 0, cooldown or COOLDOWN
 end
 
-local function lower(fps, cooldown)
+local function lower(fps, cooldown, urgent)
 	heavy = position
 	if spare >= position then spare = -1 end -- it got heavier here since
 	local target = math.max(0, position - MAX_STEP, math.floor((spare + position) / 2))
-	if target < position then move(target, "Lowered", fps, cooldown) end
+	if target < position then move(target, "Lowered", fps, cooldown, urgent) end
+end
+
+local SNOOZE = 300 -- seconds before asking again when the popup was ignored
+local declined, snoozedUntil, offer = false, 0, nil
+
+StaticPopupDialogs["POTATO_VIEW"] = {
+	text = "Potato: there is FPS to spare. Raise view distance to %s? This shows a loading screen.",
+	button1 = "Raise",
+	button2 = "No",
+	OnAccept = function()
+		if not offer or frozen() then return end
+		local s = offer.setting
+		position = position + offer.index - s.index
+		s.index, offer, trial = offer.index, nil, nil
+		local changes = apply(true)
+		record("Raised on request. " .. changes .. ".")
+		say("Raised. " .. changes .. ".")
+		window, high, wait = {}, 0, COOLDOWN
+	end,
+	OnCancel = function(_, _, reason)
+		offer = nil
+		if reason == "clicked" then
+			declined = true -- until the zone changes
+		else
+			snoozedUntil = GetTime() + SNOOZE
+		end
+	end,
+	timeout = 30,
+	whileDead = 1,
+	hideOnEscape = 1,
+}
+
+-- offers to raise view distance: back to the baseline at once, above it only when all else is maxed
+local function offerView()
+	if offer or declined or GetTime() < snoozedUntil or frozen() then return end
+	for _, s in ipairs(SETTINGS) do
+		if LOADS[s[1]] then
+			local index = s.index < s.base and s.base or (not pick(false) and s.index < #s.ladder and s.index + 1)
+			if index and position + 1 < heavy then
+				offer = { setting = s, index = index }
+				StaticPopup_Show("POTATO_VIEW", word(s, s.ladder[index]))
+			end
+		end
+	end
+end
+
+-- the player lowered view distance by hand: take that as its level rather than raising it unasked
+local function adoptLowered()
+	for _, s in ipairs(SETTINGS) do
+		if LOADS[s[1]] then
+			local current = tonumber(GetCVar(s[1]))
+			while s.index > 1 and s.ladder[s.index] > current + 0.006 do
+				s.index, position = s.index - 1, position - 1
+			end
+		end
+	end
+end
+
+-- the reading that justifies a raise, and whether it rests on a learned cost
+local function raiseLine(minimum)
+	local s = pick(false)
+	local entry = s and learnedFor(context(), s[1])
+	local learned = entry ~= nil
+	local line = learned and (minimum + MARGIN) * (1 + math.max(0, entry.gain)) or minimum + HEADROOM
+	return math.min(line, (PotatoDB.cap or CAP) - CAP_SLACK), learned
 end
 
 local function raise(fps, cooldown)
-	if drifted() then return move(position, "Restored", fps) end
+	if drifted() then
+		adoptLowered()
+		return move(position, "Restored", fps)
+	end
+	offerView()
 	spare = position
 	if heavy <= position then heavy = TOP + 1 end
 	local target = math.min(position + MAX_STEP, math.ceil((position + heavy) / 2))
+	-- the prediction covers one notch, so take one
+	local _, learned = raiseLine(PotatoDB.target or TARGET)
+	if learned then target = math.min(target, position + 1) end
 	if target < heavy and target > position then move(target, "Raised", fps, cooldown) end
 end
 
@@ -218,30 +387,30 @@ local function sample(fps)
 	if not drifted() then
 		noticed = false
 	elseif not noticed then
-		noticed, low, high, wait = true, 0, 0, SNAP_TIME
+		noticed, window, high, wait = true, {}, 0, SNAP_TIME
 		say(string.format("You changed the settings. Type /potato snap within %d seconds to keep them.", SNAP_TIME))
 		return
 	end
 
 	local target = PotatoDB.target or TARGET
-	if not inBackground(fps) and fps < target then
-		low = low + 1
-	else
-		low = 0
-	end
-	high = fps > target + HEADROOM and high + 1 or 0
-
+	local bad = not inBackground(fps) and fps < target
 	local tolerance = PotatoDB.tolerance or TOLERANCE
+	table.insert(window, bad)
+	while #window > tolerance do table.remove(window, 1) end
+	local bads = 0
+	for _, b in ipairs(window) do bads = bads + (b and 1 or 0) end
+	high = fps >= raiseLine(target) and high + 1 or 0
+
 	-- consecutive seconds of a big miss
-	urgentLow = (low > 0 and fps <= target * URGENT_LOW) and urgentLow + 1 or 0
+	urgentLow = (bad and fps <= target * URGENT_LOW) and urgentLow + 1 or 0
 	urgentHigh = (high > 0 and fps >= target * URGENT_HIGH) and urgentHigh + 1 or 0
 	if urgentLow >= URGENT_LOW_SECONDS then
 		urgentLow = 0
-		lower(fps, URGENT_COOLDOWN)
+		lower(fps, URGENT_COOLDOWN, true)
 	elseif urgentHigh >= URGENT_HIGH_SECONDS then
 		urgentHigh = 0
 		raise(fps, URGENT_COOLDOWN)
-	elseif low >= tolerance then
+	elseif #window >= tolerance and bads >= tolerance * BAD_SHARE then
 		lower(fps)
 	elseif high >= tolerance * 2 then
 		raise(fps)
@@ -257,7 +426,7 @@ local function snap()
 	PotatoDB.baseline = baseline
 	build(baseline)
 	noticed, pending = false, false
-	low, high, wait = 0, 0, COOLDOWN
+	window, high, wait = {}, 0, COOLDOWN
 	say("Baseline saved: " .. table.concat(list, ", ") .. ".")
 end
 
@@ -270,27 +439,39 @@ SlashCmdList["POTATO"] = function(msg)
 	elseif command == "off" then
 		PotatoDB.off = true
 		build(PotatoDB.baseline)
-		apply()
+		apply(true)
 		say("Off. Your baseline is restored and nothing will be tweaked.")
 	elseif command == "on" then
 		PotatoDB.off = nil
-		spare, heavy, low, high, wait = -1, TOP + 1, 0, 0, COOLDOWN
+		spare, heavy, window, high, wait = -1, TOP + 1, {}, 0, COOLDOWN
 		say("On.")
+	elseif command == "forget" then
+		PotatoDB.learned = {}
+		say("Forgot what was learned; back to the default order.")
 	elseif command == "tolerance" and number and number >= 1 and number <= TOLERANCE_MAX then
 		PotatoDB.tolerance = number
-		low, high = 0, 0
+		window, high = {}, 0
 		say(string.format("Lowers after %s seconds of low FPS, raises after %s seconds of spare FPS.", number, number * 2))
-	elseif command == "fps" and number and number >= TARGET_MIN and number <= TARGET_MAX then
+	elseif command == "cap" and number and number > (PotatoDB.target or TARGET) + MARGIN and number <= CAP_MAX then
+		PotatoDB.cap = number
+		spare, heavy, window, high = -1, TOP + 1, {}, 0
+		say(string.format("FPS cap %s: at or near it counts as spare.", number))
+	elseif command == "min" and number and number >= TARGET_MIN and number <= TARGET_MAX and number < (PotatoDB.cap or CAP) - MARGIN then
 		PotatoDB.target = number
-		spare, heavy, low, high = -1, TOP + 1, 0, 0
-		say(string.format("Target %s FPS: lowers below %s, raises above %s.", number, number, number + HEADROOM))
+		spare, heavy, window, high = -1, TOP + 1, {}, 0
+		say(string.format("Minimum %s FPS: settings are lowered below it.", number))
 	else
 		local list = {}
 		for _, s in ipairs(SETTINGS) do
 			table.insert(list, capital(s[2]) .. ": " .. word(s, tonumber(GetCVar(s[1]))))
 		end
-		say(string.format("%s, target %s FPS, tolerance %s seconds. %s.", PotatoDB.off and "Off" or "On", PotatoDB.target or TARGET, PotatoDB.tolerance or TOLERANCE, table.concat(list, ", ")))
-		say(string.format("/potato on | off | snap | fps <%d-%d> | tolerance <1-%d>", TARGET_MIN, TARGET_MAX, TOLERANCE_MAX))
+		say(string.format("%s, minimum %s FPS, cap %s, tolerance %s seconds. %s.", PotatoDB.off and "Off" or "On", PotatoDB.target or TARGET, PotatoDB.cap or CAP, PotatoDB.tolerance or TOLERANCE, table.concat(list, ", ")))
+		for _, name in ipairs({ "combat", "calm" }) do
+			local order = {}
+			for _, n in ipairs(orderFor(name)) do table.insert(order, SETTINGS[n][2]) end
+			say(string.format("Lowers first to last (%s): %s.", name, table.concat(order, ", ")))
+		end
+		say(string.format("/potato on | off | snap | forget | min <%d-%d> | cap <fps> | tolerance <1-%d>", TARGET_MIN, TARGET_MAX, TOLERANCE_MAX))
 	end
 end
 
@@ -303,11 +484,12 @@ frame:RegisterEvent("PLAYER_REGEN_DISABLED") -- entered combat
 frame:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		PotatoDB = PotatoDB or { log = {} }
+		PotatoDB.learned = PotatoDB.learned or {}
 		if not PotatoDB.baseline then
 			snap()
 		else
 			build(PotatoDB.baseline)
-			if not PotatoDB.off then apply() end -- undo last session's tweaks
+			if not PotatoDB.off then apply(true) end -- undo last session's tweaks
 		end
 		return
 	end
@@ -317,24 +499,34 @@ frame:SetScript("OnEvent", function(_, event)
 	end
 	if not position then return end
 	if event == "PLAYER_REGEN_DISABLED" then
-		low, high, wait = 0, 0, 0 -- react to the fight at once
+		window, high, wait = {}, 0, 0 -- react to the fight at once
+		offer = nil
+		StaticPopup_Hide("POTATO_VIEW")
 		return
 	end
 	-- conditions changed: search again
+	declined, snoozedUntil, offer, trial, recent = false, 0, nil, nil, {}
+	StaticPopup_Hide("POTATO_VIEW")
 	spare, heavy = -1, TOP + 1
-	low, high, wait = 0, 0, GRACE
+	window, high, wait = {}, 0, GRACE
 end)
 frame:SetScript("OnUpdate", function(_, elapsed)
 	if not position then return end
 	if pending and not frozen() then
-		local changes = apply()
+		local changes = apply(true)
 		if changes ~= "" then say("Applied after combat. " .. changes .. ".") end
 	end
 	if PotatoDB.off then return end
+	-- measuring runs through the cooldowns, which are exactly when a change takes effect
+	meter = meter + elapsed
+	if meter >= 1 then
+		meter = 0
+		measure(GetFramerate())
+	end
 	-- forget what was too heavy only after a tolerance's worth of quiet, not between pulls
 	if forget and not InCombatLockdown() and GetTime() - combatEnded >= (PotatoDB.tolerance or TOLERANCE) then
 		forget = false
-		spare, heavy, low, high = -1, TOP + 1, 0, 0
+		spare, heavy, window, high = -1, TOP + 1, {}, 0
 	end
 	if wait > 0 then
 		wait = wait - elapsed
