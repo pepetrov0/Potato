@@ -86,60 +86,22 @@ local function merged(base, values)
 	return entry
 end
 
--- remember a change for the location only; the player is then asked about the zone
+-- remember a change for the location (keepForScope may widen it to the zone)
 local function save(key, zoneKey, values)
 	PotatoDB.places[key] = merged(overrides(key, zoneKey), values)
 end
 
-local pending -- { key, zoneKey, values }: saved for a subzone, the zone question is still open
-
-local function dropZoneQuestion()
-	pending = nil
-	StaticPopup_Hide("POTATO_ZONE")
-end
-
--- the answer to the zone question; the subzone already has the change
-local function zoneChoice(dropSubzones)
-	local p = pending
-	pending = nil
-	if not p then return end
+-- scope "zone", the default: the whole zone takes the subzone's settings, and the zone's other subzones
+-- (same group size) are forgotten. Scope "subzone" keeps a change to its subzone.
+local function keepForScope(key, zoneKey)
+	if PotatoDB.scope == "subzone" or key:find("||", 1, true) then return end -- no subzone: this is already the zone
 	local places = PotatoDB.places
-	local zone = p.zoneKey:match("^[^|]*")
-	if dropSubzones then
-		places[p.zoneKey] = copy(places[p.key])
-		local prefix, suffix = zone .. "|", p.zoneKey:match("|[^|]*$")
-		for k in pairs(places) do
-			if k ~= p.zoneKey and k:sub(1, #prefix) == prefix and k:sub(-#suffix) == suffix then places[k] = nil end
-		end
-	else
-		places[p.zoneKey] = merged(places[p.zoneKey], p.values)
+	places[zoneKey] = copy(places[key])
+	local prefix, suffix = zoneKey:match("^[^|]*") .. "|", zoneKey:match("|[^|]*$")
+	for k in pairs(places) do
+		if k ~= zoneKey and k:sub(1, #prefix) == prefix and k:sub(-#suffix) == suffix then places[k] = nil end
 	end
-	say(string.format("Settings saved for all of %s%s.", zone, dropSubzones and ", subzone settings dropped" or ""))
-end
-
--- Escape and the timeout answer "subzone only", which is already done
-StaticPopupDialogs["POTATO_ZONE"] = {
-	text = "Potato: settings saved for %s.\nUse them for the rest of %s too?",
-	button1 = "Subzone and zone",
-	button2 = "Subzone only",
-	button3 = "Zone, drop subzones",
-	OnAccept = function() zoneChoice(false) end,
-	OnCancel = function() pending = nil end,
-	OnAlt = function() zoneChoice(true) end,
-	timeout = 60,
-	whileDead = 1,
-	hideOnEscape = 1,
-}
-
--- a settled change at a named subzone: keep the open question's values current, or ask
-local function askZone(key, zoneKey, values)
-	if key:find("||", 1, true) then return end -- no subzone: this is already the zone
-	if pending and pending.key == key then
-		for k, v in pairs(values) do pending.values[k] = v end
-		return
-	end
-	pending = { key = key, zoneKey = zoneKey, values = values }
-	StaticPopup_Show("POTATO_ZONE", key:match("^[^|]*|([^|]*)"), zoneKey:match("^[^|]*"))
+	return true
 end
 
 -- sets one setting; returns a description if it changed
@@ -224,13 +186,12 @@ local function keepChanges(settledOnly)
 	end
 	if #list > 0 then
 		save(here[1], here[2], changed)
-		say("Settings saved for " .. placeName(here[1]) .. ". " .. table.concat(list, ", ") .. ".")
-		if settledOnly then askZone(here[1], here[2], changed) end
+		local where = keepForScope(here[1], here[2]) and "all of " .. here[2]:match("^[^|]*") or placeName(here[1])
+		say("Settings saved for " .. where .. ". " .. table.concat(list, ", ") .. ".")
 	end
 end
 
 local function arrive(why)
-	dropZoneQuestion()
 	local key, zoneKey = location()
 	here, raisedFrom, slow = { key, zoneKey }, nil, 0
 	apply(wanted(), why or (overrides(key, zoneKey) and "Loaded this place's settings" or "Back to the baseline"))
@@ -288,7 +249,6 @@ local function snap()
 		list[#list + 1] = s.title .. ": " .. word(s, read(s))
 	end
 	PotatoDB.baseline = baseline
-	dropZoneQuestion()
 	local key, zoneKey = location()
 	PotatoDB.places[key] = nil
 	if PotatoDB.places[zoneKey] then PotatoDB.places[zoneKey] = {} end
@@ -307,6 +267,14 @@ local commands = {
 		end
 		say(argument == "all" and "Forgot every place." or "Forgot this place.")
 		if not PotatoDB.off then arrive() end
+	end,
+	scope = function(argument)
+		if argument == "zone" or argument == "subzone" then
+			PotatoDB.scope = argument
+			say("Changes now apply to the " .. argument .. ".")
+		else
+			say("Changes apply to the " .. (PotatoDB.scope or "zone") .. ". /potato scope zone | subzone")
+		end
 	end,
 	off = function()
 		apply(PotatoDB.baseline, "Back to the baseline", true)
@@ -334,7 +302,7 @@ SlashCmdList["POTATO"] = function(msg)
 		list[#list + 1] = s.title .. ": " .. word(s, values[s[1]])
 	end
 	say(string.format("%s (%s)%s. %s.", placeName(key), source, PotatoDB.off and ", Potato is off" or "", table.concat(list, ", ")))
-	say("/potato snap | forget [all] | on | off")
+	say("/potato snap | forget [all] | scope zone|subzone | on | off")
 end
 
 local frame = CreateFrame("Frame")
@@ -353,8 +321,7 @@ frame:SetScript("OnEvent", function(_, event)
 		return
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		hideViewQuestion()
-		dropZoneQuestion()
-		slow, cooldown = 0, 0
+			slow, cooldown = 0, 0
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		combatEnded = GetTime()
 		if raisedFrom and not PotatoDB.off then
