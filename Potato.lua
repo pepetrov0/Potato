@@ -172,11 +172,12 @@ end
 -- the player's own changes belong to the location they are applied to
 local function keepChanges(settledOnly)
 	if not here then return end
-	local changed, list = {}, {}
+	local changed, list -- allocated only on a change: this runs every second
 	for _, s in ipairs(SETTINGS) do
 		local value = read(s)
 		if expected[s[1]] and not same(value, expected[s[1]])
 			and (not settledOnly or (seen[s[1]] and same(value, seen[s[1]]))) then
+			changed, list = changed or {}, list or {}
 			changed[s[1]] = rounded(value)
 			expected[s[1]] = value
 			list[#list + 1] = s.title .. ": " .. word(s, value)
@@ -184,7 +185,7 @@ local function keepChanges(settledOnly)
 		end
 		seen[s[1]] = value
 	end
-	if #list > 0 then
+	if list then
 		save(here[1], here[2], changed)
 		local where = keepForScope(here[1], here[2]) and "all of " .. here[2]:match("^[^|]*") or placeName(here[1])
 		say("Settings saved for " .. where .. ". " .. table.concat(list, ", ") .. ".")
