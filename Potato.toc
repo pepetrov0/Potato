@@ -1,6 +1,6 @@
 ## Interface: 30300
 ## Title: Potato
-## Notes: Holds your FPS by tweaking graphics settings around your own baseline. /potato snap
+## Notes: Remembers graphics settings per location. /potato snap saves your baseline.
 ## Author: Petar Petrov
 ## SavedVariables: PotatoDB
 Potato.lua

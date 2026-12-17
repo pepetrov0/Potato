@@ -15,7 +15,6 @@ function GetNumRaidMembers() return raid end
 function GetNumPartyMembers() return 0 end
 function GetTime() return now end
 function InCombatLockdown() return combat end
-date = os.date
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, t) chat[#chat + 1] = t end }
 function CreateFrame() return { RegisterEvent = function() end, SetScript = function(_, k, f) scripts[k] = f end } end
 SlashCmdList, StaticPopupDialogs = {}, {}
@@ -71,5 +70,4 @@ go("The Drag"); assert(v("farclip") == 727, "lowering needs no question")
 chat = {}; slash(""); assert(chat[1]:find("Orgrimmar, The Drag, solo (saved for this spot)", 1, true), chat[1])
 assert(chat[1]:find("View distance: Good", 1, true), chat[1])
 slash("off"); assert(v("farclip") == 1277)
-slash("dump 2")
 print("ok")

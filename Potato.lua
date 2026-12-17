@@ -5,7 +5,6 @@ local SHORT, POOR = 60, 30
 local ASK_AGAIN = 60 -- seconds before asking again to raise view distance
 local COMBAT_SECONDS, COMBAT_COOLDOWN = 2, 5
 local COMBAT_PAUSE = 60 -- no loading screen this soon after a fight
-local LOG_EVERY, LOG_MAX = 10, 360
 local TAG = "|cff33ff99Potato|r"
 
 -- the game's presets are Low > Fair > Good > High > Ultra; levels hold the values they set
@@ -27,15 +26,9 @@ local here -- the location whose settings are applied
 local arrived, viewWaiting, asking, combatEnded
 local nextAsk = 0
 local tick, slow, cooldown, raisedFrom = 0, 0, 0, nil
-local logSum, logCount, logMin = 0, 0, nil
 
 local function say(text)
 	DEFAULT_CHAT_FRAME:AddMessage(TAG .. " " .. text)
-end
-
-local function record(entry)
-	table.insert(PotatoDB.log, date("%Y-%m-%d %H:%M:%S") .. " " .. entry)
-	while #PotatoDB.log > LOG_MAX do table.remove(PotatoDB.log, 1) end
 end
 
 local function read(s) return tonumber(GetCVar(s[1])) end
@@ -152,7 +145,6 @@ local function apply(values, why, mayLoad)
 	end
 	if #changes > 0 then
 		local text = why .. ". " .. table.concat(changes, ", ") .. "."
-		record(text)
 		say(text)
 	end
 	if not mayLoad then askView() end
@@ -211,20 +203,10 @@ local function combatStep(fps)
 	raisedFrom = raisedFrom or read(PARTICLES)
 	local change = put(PARTICLES, level)
 	say(string.format("In combat (%.0f FPS). %s.", fps, change))
-	record("combat: " .. change)
 	slow, cooldown = 0, COMBAT_COOLDOWN
 end
 
-local function log(fps)
-	logSum, logCount = logSum + fps, logCount + 1
-	logMin = math.min(logMin or fps, fps)
-	if logCount < LOG_EVERY then return end
-	record(string.format("avg=%.0f min=%.0f %s", logSum / logCount, logMin, (location())))
-	logSum, logCount, logMin = 0, 0, nil
-end
-
 local function second(fps)
-	log(fps)
 	if arrived then
 		arrived = false
 		local key = location()
@@ -277,12 +259,6 @@ local commands = {
 		say("On.")
 		arrive()
 	end,
-	dump = function(argument)
-		local entries = PotatoDB.log
-		local first = math.max(1, #entries - math.floor(tonumber(argument) or 20) + 1)
-		say(string.format("%d of %d log entries:", math.max(0, #entries - first + 1), #entries))
-		for i = first, #entries do say((entries[i]:gsub("^%S+ ", ""))) end
-	end,
 }
 
 SLASH_POTATO1 = "/potato"
@@ -298,7 +274,7 @@ SlashCmdList["POTATO"] = function(msg)
 		list[#list + 1] = s.title .. ": " .. word(s, values[s[1]])
 	end
 	say(string.format("%s (%s)%s. %s.", placeName(key), source, PotatoDB.off and ", Potato is off" or "", table.concat(list, ", ")))
-	say("/potato snap | forget [all] | on | off | dump [lines]")
+	say("/potato snap | forget [all] | on | off")
 end
 
 local frame = CreateFrame("Frame")
@@ -308,11 +284,9 @@ for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED"
 end
 frame:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
-		PotatoDB = PotatoDB or { log = {} }
+		PotatoDB = PotatoDB or {}
 		PotatoDB.places = PotatoDB.places or {}
-		-- left over from the self-adjusting version
-		PotatoDB.learned, PotatoDB.profiles, PotatoDB.tolerance, PotatoDB.view = nil, nil, nil, nil
-		PotatoDB.cap, PotatoDB.target = nil, nil
+		PotatoDB.log = nil -- old FPS log, no longer kept
 		if not PotatoDB.baseline then snap() end
 		here, arrived = nil, true
 	elseif not (PotatoDB and PotatoDB.baseline) then
@@ -335,6 +309,5 @@ frame:SetScript("OnUpdate", function(_, elapsed)
 	tick = tick + elapsed
 	if tick < 1 or not (PotatoDB and PotatoDB.baseline) then return end
 	tick = 0
-	if PotatoDB.off then return log(GetFramerate()) end
-	second(GetFramerate())
+	if not PotatoDB.off then second(GetFramerate()) end
 end)
