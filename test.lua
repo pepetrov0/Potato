@@ -8,6 +8,10 @@ date = os.date
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, t) chat[#chat + 1] = t end }
 function CreateFrame() return { RegisterEvent = function() end, SetScript = function(_, k, f) scripts[k] = f end } end
 SlashCmdList = {}
+StaticPopupDialogs = {}
+local popups, shown = 0, false
+function StaticPopup_Show() popups, shown = popups + 1, true end
+function StaticPopup_Hide() shown = false end
 dofile((arg[0]:match("^(.*/)") or "") .. "Potato.lua")
 local now, combat = 0, false
 function GetTime() return now end
@@ -16,70 +20,72 @@ local function run(seconds) for _ = 1, seconds do now = now + 1; scripts.OnUpdat
 
 local function v(n) return tonumber(cvars[n]) end
 local function event(e) scripts.OnEvent(nil, e) end
-for n, x in pairs({ farclip = 1057, groundEffectDensity = 56, groundEffectDist = 130, particleDensity = 1, extShadowQuality = 4, environmentDetail = 1.25 }) do cvars[n] = tostring(x) end
-event("PLAYER_LOGIN") -- first run snaps what is there
-assert(PotatoDB.baseline.farclip == 1057 and #chat == 1 and v("farclip") == 1057)
-run(15); fps = 70; run(100); assert(#chat == 1, "dead band")
+local function fight(on) combat = on; event(on and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED") end
+local HIGH = { farclip = 1057, groundEffectDensity = 56, groundEffectDist = 130, particleDensity = 1, extShadowQuality = 4, environmentDetail = 1.25 }
+local function login() event("PLAYER_LOGIN"); event("PLAYER_ENTERING_WORLD"); run(15) end
+for n, x in pairs(HIGH) do cvars[n] = tostring(x) end
+login() -- first run snaps what is there
+assert(PotatoDB.baseline.farclip == 1057 and #chat == 1)
+fps = 70; run(200); assert(#chat == 1, "dead band")
+fps = 30; run(200); assert(#chat == 1, "background cap ignored out of combat")
 
--- heavy scene: first jump halves the scale, clutter and particles go before view distance
-fps = 40; run(5)
-assert(v("groundEffectDensity") == 24 and v("particleDensity") == 0.4 and v("extShadowQuality") == 3 and v("farclip") == 1057)
-assert(chat[2]:find("Potato|r Lowered (40 FPS). Clutter density: High -> Low", 1, true), chat[2])
-run(200); assert(v("farclip") == 727 and v("environmentDetail") == 0.75 and v("extShadowQuality") == 1, "floor")
+-- slightly low waits the 30 s default, roaming sacrifices clutter first
+fps = 50; run(29); assert(#chat == 1); run(1)
+assert(v("groundEffectDensity") == 24 and v("groundEffectDist") == 105 and v("particleDensity") == 1)
+assert(chat[2]:find("Potato|r Lowered (50 FPS). Clutter density: High -> Low", 1, true), chat[2])
 
--- light scene after combat: climbs to the top in a few jumps
-event("PLAYER_REGEN_ENABLED"); local n = #chat; fps = 100; run(200)
-assert(v("farclip") == 1277 and v("groundEffectDensity") == 64 and v("extShadowQuality") == 5, "top")
-assert(#chat - n <= 6, "binary, not notch by notch")
+-- a big drop as a fight starts acts within seconds, particles first
+login(); fps = 30; fight(true); run(1); local n = #chat; run(1)
+assert(#chat == n + 1 and v("particleDensity") == 0.4 and v("groundEffectDensity") == 40 and v("environmentDetail") == 1.25)
+fps = 35; run(300)
+assert(v("farclip") == 727 and v("environmentDetail") == 0.75 and v("extShadowQuality") == 1, "floor")
 
--- FPS depends on shadows: must settle, not flip forever
-event("ZONE_CHANGED_NEW_AREA")
-local function frameRate() local s = v("extShadowQuality"); return s >= 4 and 50 or s == 3 and 70 or 100 end
-for _ = 1, 600 do fps = frameRate(); run(1) end
+-- big headroom raises quickly; view distance waits out combat plus 60 s
+fps = 100; run(300); assert(v("farclip") == 727, "no view distance raise in combat")
+fight(false); run(59); assert(v("farclip") == 727)
+run(300); assert(v("farclip") == 1277 and v("groundEffectDensity") == 64 and v("extShadowQuality") == 5, "top")
+
+-- roaming: environment detail goes before particles
+login(); fps = 50; run(30); run(15 + 30)
+assert(v("environmentDetail") < 1.25 and v("particleDensity") == 1 and v("extShadowQuality") == 4)
+
+-- load that depends on shadows settles instead of flipping
+login()
+local function rate() local q = v("extShadowQuality"); return q >= 4 and 50 or q == 3 and 70 or 100 end
+for _ = 1, 2000 do fps = rate(); run(1) end
 n = #chat
-for _ = 1, 600 do fps = frameRate(); run(1) end
-assert(#chat == n and frameRate() == 70, "converged in the band")
+for _ = 1, 1000 do fps = rate(); run(1) end
+assert(#chat == n and rate() == 70, "converged")
 
-fps = 30; run(100); assert(#chat == n, "background cap ignored")
-run(5000); assert(#PotatoDB.log == 360, "log bounded")
--- custom, off-level baseline below the usual floor
+-- manual change: announced, time to snap, then restored
+login(); fps = 100; run(1000); cvars.extShadowQuality = "1"; n = #chat
+run(1); assert(chat[#chat]:find("You changed the settings", 1, true))
+run(29); assert(v("extShadowQuality") == 1); run(30); assert(v("extShadowQuality") == 5)
+
+-- custom baseline below the usual levels, and off
 cvars.farclip, cvars.particleDensity = "177", "0.80000001192093"
-SlashCmdList.POTATO("snap")
-assert(PotatoDB.baseline.farclip == 177 and PotatoDB.baseline.particleDensity == 0.8)
-cvars.farclip = "1277"; event("PLAYER_LOGIN"); assert(v("farclip") == 177, "login restores baseline")
-fps = 40; run(2000); assert(v("farclip") == 177 and v("particleDensity") == 0.4, "never above baseline when slow")
-fps = 100; run(2000); assert(v("farclip") == 1277 and v("particleDensity") == 1, "upgrades above baseline")
-SlashCmdList.POTATO("")
--- off restores the baseline and stops tweaking, across logins too
-SlashCmdList.POTATO("off")
-assert(v("farclip") == 177)
-cvars.farclip = "1057"; event("PLAYER_LOGIN"); fps = 40; run(500)
-assert(v("farclip") == 1057, "off means hands off")
-SlashCmdList.POTATO(" ON "); SlashCmdList.POTATO("tolerance 30"); SlashCmdList.POTATO("tolerance 0")
-assert(PotatoDB.tolerance == 30)
-event("PLAYER_LOGIN"); run(15); n = #chat
-fps = 100; run(59); assert(#chat == n); run(1); assert(#chat == n + 1, "raise waits twice the tolerance")
-run(15); fps = 40; run(29); assert(#chat == n + 1); run(1); assert(#chat == n + 2, "lower waits the tolerance")
--- manual lowering with spare FPS: announced, then restored
-SlashCmdList.POTATO("tolerance 5")
-event("PLAYER_LOGIN"); run(15); fps = 100; run(100)
-cvars.farclip, cvars.extShadowQuality = "177", "1"; n = #chat
-run(1); assert(#chat == n + 1 and chat[#chat]:find("You changed the settings", 1, true))
-run(30); assert(v("farclip") == 177, "time to snap")
-run(20); assert(v("farclip") == 1277 and v("extShadowQuality") == 5, "restored")
-SlashCmdList.POTATO("fps 90"); SlashCmdList.POTATO("fps 5")
-assert(PotatoDB.target == 90)
-run(15); n = #chat; fps = 100; run(100); assert(#chat == n, "90-110 is the band")
-fps = 85; run(5); assert(#chat == n + 1 and v("farclip") < 1277, "below target lowers")
--- view distance drops any time, but never rises in combat or for 60s after
-SlashCmdList.POTATO("fps 60"); event("PLAYER_LOGIN"); run(15)
-fps = 100; run(200); assert(v("farclip") == 1277)
-combat, fps = true, 40; run(300)
-assert(v("farclip") == 177 and v("groundEffectDensity") == 24, "lowering works in combat")
-fps = 100; run(300); assert(v("farclip") == 177 and v("extShadowQuality") == 5, "only view distance waits")
-combat = false; event("PLAYER_REGEN_ENABLED"); run(59); assert(v("farclip") == 177, "pause after combat")
-run(30); assert(v("farclip") == 1277, "rises after the pause")
-combat = true; SlashCmdList.POTATO("off"); assert(v("farclip") == 177, "off may lower at once")
-cvars.farclip = "100"; SlashCmdList.POTATO("off"); assert(v("farclip") == 100, "but not raise")
-combat = false; event("PLAYER_REGEN_ENABLED"); run(61); assert(v("farclip") == 177, "raised later")
+SlashCmdList.POTATO("snap"); assert(PotatoDB.baseline.farclip == 177 and PotatoDB.baseline.particleDensity == 0.8)
+login(); fps = 35; run(500); assert(v("farclip") == 177 and v("particleDensity") == 0.4)
+fps = 100; run(1000); assert(v("farclip") == 1277)
+fight(true); SlashCmdList.POTATO("off"); assert(v("farclip") == 177 and v("particleDensity") == 0.8)
+cvars.farclip = "100"; SlashCmdList.POTATO("off"); assert(v("farclip") == 100, "no raise in combat")
+fight(false); run(61); assert(v("farclip") == 177)
+n = #chat; fps = 30; run(500); assert(#chat == n, "off")
+
+SlashCmdList.POTATO("on"); SlashCmdList.POTATO("tolerance 10"); SlashCmdList.POTATO("fps 90"); SlashCmdList.POTATO("fps 5")
+assert(PotatoDB.tolerance == 10 and PotatoDB.target == 90)
+login(); n = #chat; fps = 100; run(100); assert(#chat == n, "90-110 is the band")
+fps = 85; run(10); assert(chat[#chat]:find("Lowered", 1, true))
+run(5000); assert(#PotatoDB.log <= 360, "log bounded")
+-- at the background cap out of combat: ask once, silence means background
+SlashCmdList.POTATO("fps 60"); login(); fps = 100; run(1000)
+popups, n = 0, #chat; fps = 30; run(500)
+assert(popups == 1 and #chat == n, "no answer, no change")
+fps = 100; run(5); assert(not shown, "popup closed on return")
+fps = 30; run(5); assert(popups == 2, "asks again after the window and a jump")
+StaticPopupDialogs.POTATO_BACKGROUND.OnAccept(); run(5)
+assert(#chat > n and chat[#chat]:find("Lowered", 1, true), "playing: lowers")
+-- "playing" survives a brief jump, and is forgotten after the window
+n = popups; fps = 100; run(1); fps = 30; run(20); assert(popups == n, "remembered")
+run(500); fps = 100; run(1); fps = 30; run(5); assert(popups == n + 1, "forgotten")
 print("ok")
