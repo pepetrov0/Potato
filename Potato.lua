@@ -21,7 +21,8 @@ local SETTINGS = {
 	{ "environmentDetail", "environment detail", { 0.5, 0.75, 1, 1.25, 1.5 }, PRESETS },
 	{ "farclip", "view distance", { 177, 507, 727, 1057, 1277 }, PRESETS, loads = true },
 }
-local PARTICLES = SETTINGS[3]
+local PARTICLES, VIEW = SETTINGS[3], SETTINGS[6]
+for _, s in ipairs(SETTINGS) do s.title = (s[2]:gsub("^%l", string.upper)) end -- built once, not per message
 
 local expected = {} -- what Potato last set or accepted; anything else is the player's change
 local seen = {} -- last tick's readings, so a slider still being dragged is not saved
@@ -51,8 +52,6 @@ local function word(s, value)
 	return "Custom"
 end
 
-local function name(s) return (s[2]:gsub("^%l", string.upper)) end
-
 local function floorFPS()
 	return (PotatoDB.target or TARGET) - 0.5 -- readings at a frame limit hover just under it
 end
@@ -71,7 +70,7 @@ end
 
 local function copy(t)
 	local result = {}
-	for k, v in pairs(t or {}) do result[k] = v end
+	if t then for k, v in pairs(t) do result[k] = v end end
 	return result
 end
 
@@ -85,8 +84,8 @@ local function overrides(key, zoneKey)
 end
 
 local function wanted()
-	local values = copy(PotatoDB.baseline)
-	for k, v in pairs(overrides(location()) or {}) do values[k] = v end
+	local values, own = copy(PotatoDB.baseline), overrides(location())
+	if own then for k, v in pairs(own) do values[k] = v end end
 	return values
 end
 
@@ -106,7 +105,7 @@ local function put(s, value)
 	expected[s[1]] = value
 	if same(old, value) then return end
 	SetCVar(s[1], value)
-	return string.format("%s: %s -> %s", name(s), word(s, old), word(s, value))
+	return string.format("%s: %s -> %s", s.title, word(s, old), word(s, value))
 end
 
 StaticPopupDialogs["POTATO_VIEW"] = {
@@ -117,9 +116,7 @@ StaticPopupDialogs["POTATO_VIEW"] = {
 		asking = false
 		if frozen() then return end
 		viewWaiting = false
-		for _, s in ipairs(SETTINGS) do
-			if s.loads then put(s, wanted()[s[1]]) end
-		end
+		put(VIEW, wanted()[VIEW[1]])
 	end,
 	OnCancel = function()
 		asking, nextAsk = false, GetTime() + ASK_AGAIN
@@ -137,16 +134,12 @@ end
 -- asks about a saved view distance that is higher than the current one; never around combat
 local function askView()
 	if not viewWaiting or asking or frozen() or GetTime() < nextAsk then return end
-	for _, s in ipairs(SETTINGS) do
-		if s.loads then
-			local value = wanted()[s[1]]
-			if value > read(s) + 0.006 then
-				asking = true
-				StaticPopup_Show("POTATO_VIEW", word(s, value))
-			else
-				viewWaiting = false
-			end
-		end
+	local value = wanted()[VIEW[1]]
+	if value > read(VIEW) + 0.006 then
+		asking = true
+		StaticPopup_Show("POTATO_VIEW", word(VIEW, value))
+	else
+		viewWaiting = false
 	end
 end
 
@@ -182,7 +175,7 @@ local function keepChanges(settledOnly)
 			and (not settledOnly or (seen[s[1]] and same(value, seen[s[1]]))) then
 			changed[s[1]] = rounded(value)
 			expected[s[1]] = value
-			list[#list + 1] = name(s) .. ": " .. word(s, value)
+			list[#list + 1] = s.title .. ": " .. word(s, value)
 			if s == PARTICLES then raisedFrom = nil end
 		end
 		seen[s[1]] = value
@@ -207,14 +200,16 @@ local function nextLevel(s, direction)
 	end
 end
 
+-- inside a tuning coroutine: skips the settling seconds, then averages the next readings
+local function reading()
+	for _ = 1, SETTLE do coroutine.yield() end
+	local sum = 0
+	for _ = 1, MEASURE do sum = sum + coroutine.yield() end
+	return sum / MEASURE
+end
+
 -- finds the settings that hold the minimum FPS here; runs as a coroutine fed one reading a second
 local function findSettings(floor)
-	local function reading()
-		for _ = 1, SETTLE do coroutine.yield() end
-		local sum = 0
-		for _ = 1, MEASURE do sum = sum + coroutine.yield() end
-		return sum / MEASURE
-	end
 	local candidates = {}
 	for _, s in ipairs(SETTINGS) do
 		if not s.loads then candidates[#candidates + 1] = s end
@@ -231,7 +226,7 @@ local function findSettings(floor)
 				put(s, old)
 				local before = reading()
 				gain[s] = (lighter - before) / before
-				say(string.format("%s: lowest gives %+.0f%% FPS.", name(s), gain[s] * 100))
+				say(string.format("%s: lowest gives %+.0f%% FPS.", s.title, gain[s] * 100))
 				fps = before
 			end
 		end
@@ -266,16 +261,7 @@ end
 -- view distance only ever goes down while tuning: raising shows a loading screen, so the one raise
 -- that may be needed (declining the result) is left to the end
 local function findViewDistance(floor)
-	local function reading()
-		for _ = 1, SETTLE do coroutine.yield() end
-		local sum = 0
-		for _ = 1, MEASURE do sum = sum + coroutine.yield() end
-		return sum / MEASURE
-	end
-	local view
-	for _, s in ipairs(SETTINGS) do
-		if s.loads then view = s end
-	end
+	local view = VIEW
 	local fps = reading()
 	while fps < floor do
 		local level = nextLevel(view, -1)
@@ -290,13 +276,11 @@ end
 
 -- hands view distance back after a lowered try; raising it is the one thing that shows a loading screen
 local function giveBackView(old)
-	for _, s in ipairs(SETTINGS) do
-		if s.loads and old > read(s) + 0.006 then
-			if frozen() then
-				expected[s[1]], viewWaiting, nextAsk = read(s), true, 0
-			else
-				put(s, old)
-			end
+	if old > read(VIEW) + 0.006 then
+		if frozen() then
+			expected[VIEW[1]], viewWaiting, nextAsk = read(VIEW), true, 0
+		else
+			put(VIEW, old)
 		end
 	end
 end
@@ -323,10 +307,7 @@ local function tuneStep(fps)
 		say("Tuning failed: " .. tostring(result))
 	elseif coroutine.status(tune) == "dead" and tuneKind == "view" then
 		tune = nil
-		local s, old
-		for _, candidate in ipairs(SETTINGS) do
-			if candidate.loads then s, old = candidate, restoreTo[candidate[1]] end
-		end
+		local s, old = VIEW, restoreTo[VIEW[1]]
 		if same(read(s), old) then
 			return say(string.format("%.0f FPS with view distance %s: nothing to lower.", result, word(s, old)))
 		elseif result < floorFPS() then
@@ -336,7 +317,7 @@ local function tuneStep(fps)
 		local value = rounded(read(s))
 		recommendation = { key = here[1], zoneKey = here[2], values = { [s[1]] = value }, restore = old }
 		say(string.format("Recommended here (%.0f FPS). View distance: %s -> %s.", result, word(s, old), word(s, value)))
-		StaticPopup_Show("POTATO_TUNE", string.format("%s: %s -> %s\n\n(it is lowered now; No raises it back, with a loading screen)", name(s), word(s, old), word(s, value)))
+		StaticPopup_Show("POTATO_TUNE", string.format("%s: %s -> %s\n\n(it is lowered now; No raises it back, with a loading screen)", s.title, word(s, old), word(s, value)))
 	elseif coroutine.status(tune) == "dead" then
 		tune = nil
 		local values, changes, list = {}, {}, {}
@@ -344,9 +325,9 @@ local function tuneStep(fps)
 			if not s.loads then
 				local value, old = rounded(read(s)), restoreTo[s[1]]
 				values[s[1]] = value
-				list[#list + 1] = name(s) .. ": " .. word(s, value)
+				list[#list + 1] = s.title .. ": " .. word(s, value)
 				if not same(value, old) then
-					changes[#changes + 1] = string.format("%s: %s -> %s", name(s), word(s, old), word(s, value))
+					changes[#changes + 1] = string.format("%s: %s -> %s", s.title, word(s, old), word(s, value))
 				end
 				put(s, old) -- nothing changes until the player agrees
 			end
@@ -391,7 +372,7 @@ StaticPopupDialogs["POTATO_TUNE"] = {
 local function combatStep(fps)
 	local level
 	if fps < POOR then
-		level = SETTINGS[3][3][1] -- at once, whatever the cooldown
+		level = PARTICLES[3][1] -- at once, whatever the cooldown
 		if read(PARTICLES) <= level + 0.006 then return end
 	else
 		if cooldown > 0 then
@@ -439,7 +420,7 @@ local function snap()
 	for _, s in ipairs(SETTINGS) do
 		baseline[s[1]] = rounded(read(s))
 		expected[s[1]] = read(s)
-		list[#list + 1] = name(s) .. ": " .. word(s, read(s))
+		list[#list + 1] = s.title .. ": " .. word(s, read(s))
 	end
 	PotatoDB.baseline = baseline
 	local key, zoneKey = location()
@@ -460,7 +441,7 @@ local commands = {
 		keepChanges(false)
 		restoreTo, tuneKind = {}, view and "view" or "settings"
 		for _, s in ipairs(SETTINGS) do
-			if (s.loads and true or false) == view then restoreTo[s[1]] = read(s) end
+			if (s == VIEW) == view then restoreTo[s[1]] = read(s) end
 		end
 		local floor = floorFPS()
 		tune = coroutine.create(function() return (view and findViewDistance or findSettings)(floor) end)
@@ -514,7 +495,7 @@ SlashCmdList["POTATO"] = function(msg)
 		or PotatoDB.places[zoneKey] and "from this zone" or "your baseline"
 	local values, list = wanted(), {}
 	for _, s in ipairs(SETTINGS) do
-		list[#list + 1] = name(s) .. ": " .. word(s, values[s[1]])
+		list[#list + 1] = s.title .. ": " .. word(s, values[s[1]])
 	end
 	say(string.format("%s (%s)%s. %s.", placeName(key), source, PotatoDB.off and ", Potato is off" or "", table.concat(list, ", ")))
 	say(string.format("Target %s FPS. /potato tune [viewdistance] | target <fps> | snap | forget [all] | on | off | dump [lines]",
