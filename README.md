@@ -11,8 +11,8 @@ only if your FPS drops, then puts them back.
 ## Features
 
 - 📍 **Per-location settings** – saved per subzone, plus group size (solo, party, 10 or 25 raid) inside instances, with the zone as fallback; changes cover the whole zone by default, or only the subzone with `/potato scope subzone`
-- ✋ **You stay in charge** – nothing changes on its own except on arrival; change a setting and Potato saves it for that place
-- ⚔️ **Combat particles** – in instances only, lowered when FPS drops, restored when the fight ends, never saved
+- ✋ **You stay in charge** – change a setting and Potato asks whether to save it for that place; nothing is saved without a yes
+- ⚔️ **Combat particles** – in instances only, lowered when FPS drops, the place's settings are loaded again when the fight ends
 - 🖼 **View distance asks first** – raising it shows a loading screen, so Potato asks and never does it in or just after combat
 
 Managed settings: clutter density and radius, particles, shadows, environment detail, view distance.
@@ -40,13 +40,17 @@ Managed settings: clutter density and radius, particles, shadows, environment de
 | `/potato forget` | Drop this place's settings |
 | `/potato forget all` | Drop every place's settings |
 | `/potato scope zone` \| `subzone` | Whether a change applies to the whole zone (default) or only its subzone |
+| `/potato group N` | Only lower particles with N or more players in the group, yourself included (default 0: always) |
+| `/potato log` | Print again the details of the last time something else kept changing particles |
 | `/potato on` \| `off` | Start or stop; `off` restores the baseline |
 
 ## How it works
 
-- Change a setting anywhere and the whole zone takes it: the zone gets this subzone's settings and its other subzones (same group size) are forgotten. `/potato scope subzone` keeps changes to the subzone instead; `/potato scope zone` switches back.
+- Change a setting and Potato asks whether to save it, by default for the whole zone (the zone's other subzones of the same group size are then forgotten); `/potato scope subzone` keeps it to the subzone. Nothing is saved without a yes.
+- A place's saved settings load on arrival, after every fight and on `/reload`; an unsaved change lasts until then.
 - Arriving at a place loads its settings, else the zone's, else the baseline.
-- In combat, inside instances only, particles change: nothing at 60 FPS or above, one level at a time from 30 to 60, straight to the lowest below 30. They are restored afterwards.
+- In combat, inside instances only, particles change: nothing at 60 FPS or above, one level at a time from 30 to 60, straight to the lowest below 30. The place's settings are loaded again afterwards.
+- If something else changes particles twice in one fight, Potato says so, leaves them alone until the next fight, and prints a report to chat (`/potato log` repeats it).
 - If a place's view distance is higher than the current one, Potato asks before raising it, asks again after a minute if you decline, and waits out combat plus the minute after it.
 
 > [!TIP]
