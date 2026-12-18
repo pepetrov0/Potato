@@ -5,14 +5,14 @@
 [Features](#features) • [Installation](#installation) • [Usage](#usage) • [How it works](#how-it-works)
 
 Potato remembers the graphics settings you want in each place. Set them once where you
-stand, and they come back whenever you return. In combat it lowers particles only if your
-FPS drops, then puts them back.
+stand, and they come back whenever you return. In combat inside instances it lowers particles
+only if your FPS drops, then puts them back.
 
 ## Features
 
 - 📍 **Per-location settings** – saved per subzone, plus group size (solo, party, 10 or 25 raid) inside instances, with the zone as fallback; changes cover the whole zone by default, or only the subzone with `/potato scope subzone`
 - ✋ **You stay in charge** – nothing changes on its own except on arrival; change a setting and Potato saves it for that place
-- ⚔️ **Combat particles** – lowered only when FPS drops, restored when the fight ends
+- ⚔️ **Combat particles** – in instances only, lowered when FPS drops, restored when the fight ends, never saved
 - 🖼 **View distance asks first** – raising it shows a loading screen, so Potato asks and never does it in or just after combat
 
 Managed settings: clutter density and radius, particles, shadows, environment detail, view distance.
@@ -46,7 +46,7 @@ Managed settings: clutter density and radius, particles, shadows, environment de
 
 - Change a setting anywhere and the whole zone takes it: the zone gets this subzone's settings and its other subzones (same group size) are forgotten. `/potato scope subzone` keeps changes to the subzone instead; `/potato scope zone` switches back.
 - Arriving at a place loads its settings, else the zone's, else the baseline.
-- In combat only particles change: nothing at 60 FPS or above, one level at a time from 30 to 60, straight to the lowest below 30. They are restored afterwards.
+- In combat, inside instances only, particles change: nothing at 60 FPS or above, one level at a time from 30 to 60, straight to the lowest below 30. They are restored afterwards.
 - If a place's view distance is higher than the current one, Potato asks before raising it, asks again after a minute if you decline, and waits out combat plus the minute after it.
 
 > [!TIP]

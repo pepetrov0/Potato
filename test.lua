@@ -58,17 +58,34 @@ slash("scope zone"); cvars.extShadowQuality = "2"; run(3)
 go("Valley of Honor"); assert(v("extShadowQuality") == 2 and v("environmentDetail") == 0.75, "the subzone's settings became the zone's")
 slash("forget all"); go("The Drag")
 
--- in combat only particles drop, and they come back
-slash("forget all"); fps = 30; fight(true); run(30)
+-- outdoors combat changes nothing
+slash("forget all"); fps = 20; fight(true); run(30); assert(v("particleDensity") == 1, "only in instances"); fight(false); run(3)
+
+-- in an instance only particles drop, and they come back
+instance = true; event("PLAYER_ENTERING_WORLD"); run(3)
+fps = 30; fight(true); run(30)
 assert(v("particleDensity") == 0.1 and v("extShadowQuality") == 4 and v("groundEffectDensity") == 56)
 fight(false); run(3); assert(v("particleDensity") == 1 and next(PotatoDB.places) == nil, "not saved")
 fps = 30; run(30); assert(v("particleDensity") == 1 and v("extShadowQuality") == 4, "nothing out of combat")
+
+-- out and straight back in saves nothing, even if the client drops the restore
+fps = 29; fight(true); run(3); fight(false); fight(true); run(3); fight(false); fight(true); fps = 100; run(3)
+fight(false); cvars.particleDensity = "0.1"; run(5)
+assert(v("particleDensity") == 1 and next(PotatoDB.places) == nil, "combat value not saved")
+-- snap mid-fight takes the value from before the fight
+fps = 29; fight(true); run(1); slash("snap"); assert(PotatoDB.baseline.particleDensity == 1); fight(false); run(3)
+
+-- off mid-fight forgets the combat value
+fps = 29; fight(true); run(1); slash("off"); fight(false); cvars.particleDensity = "0.6"; slash("snap")
+assert(PotatoDB.baseline.particleDensity == 0.6); cvars.particleDensity = "1"; slash("snap"); slash("on")
 
 fps = 59; fight(true); run(10); assert(v("particleDensity") < 1, "59 is short in combat"); fight(false); run(3)
 -- under 30 in combat: straight to the lowest, at once; 60 and up: nothing
 fps = 60; fight(true); run(30); assert(v("particleDensity") == 1)
 fps = 29; run(1); assert(v("particleDensity") == 0.1)
 fight(false); run(3); assert(v("particleDensity") == 1)
+
+instance = false; event("PLAYER_ENTERING_WORLD"); run(3)
 
 -- view distance: lowered at once, raised only when accepted, asked again after a minute, never around combat
 now = now + 100; fps = 100; slash("forget all"); cvars.farclip = "1277"; run(3); slash("snap"); popups = 0

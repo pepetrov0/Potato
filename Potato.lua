@@ -1,5 +1,5 @@
 -- Potato: your graphics settings, per location. Out of combat nothing changes on its own except
--- on arrival; in combat only particles are lowered, and put back afterwards.
+-- on arrival; in combat, only inside instances, particles are lowered, and put back afterwards.
 -- fixed in combat: below SHORT particles are lowered a level at a time, below POOR straight to the lowest
 local SHORT, POOR = 60, 30
 local ASK_AGAIN = 60 -- seconds before asking again to raise view distance
@@ -175,13 +175,13 @@ local function keepChanges(settledOnly)
 	local changed, list -- allocated only on a change: this runs every second
 	for _, s in ipairs(SETTINGS) do
 		local value = read(s)
-		if expected[s[1]] and not same(value, expected[s[1]])
+		-- while combat has particles lowered, their value is Potato's, not the player's: never saved
+		if not (s == PARTICLES and raisedFrom) and expected[s[1]] and not same(value, expected[s[1]])
 			and (not settledOnly or (seen[s[1]] and same(value, seen[s[1]]))) then
 			changed, list = changed or {}, list or {}
 			changed[s[1]] = rounded(value)
 			expected[s[1]] = value
 			list[#list + 1] = s.title .. ": " .. word(s, value)
-			if s == PARTICLES then raisedFrom = nil end
 		end
 		seen[s[1]] = value
 	end
@@ -237,17 +237,20 @@ local function second(fps)
 			return
 		end
 	end
+	-- the restore after combat is checked until it has stuck; only then are particles the player's again
+	if raisedFrom and not InCombatLockdown() and not put(PARTICLES, raisedFrom) then raisedFrom = nil end
 	keepChanges(true)
 	askView()
-	if InCombatLockdown() then combatStep(fps) end
+	if InCombatLockdown() and IsInInstance() then combatStep(fps) end
 end
 
 local function snap()
 	local baseline, list = {}, {}
 	for _, s in ipairs(SETTINGS) do
-		baseline[s[1]] = rounded(read(s))
+		local value = s == PARTICLES and raisedFrom or read(s) -- not the combat value
+		baseline[s[1]] = rounded(value)
 		expected[s[1]] = read(s)
-		list[#list + 1] = s.title .. ": " .. word(s, read(s))
+		list[#list + 1] = s.title .. ": " .. word(s, value)
 	end
 	PotatoDB.baseline = baseline
 	local key, zoneKey = location()
@@ -279,7 +282,7 @@ local commands = {
 	end,
 	off = function()
 		apply(PotatoDB.baseline, "Back to the baseline", true)
-		PotatoDB.off, here = true, nil
+		PotatoDB.off, here, raisedFrom = true, nil, nil
 		say(viewWaiting and "Off. View distance stays as it is, this soon after combat." or "Off.")
 		viewWaiting = false
 	end,
@@ -329,7 +332,6 @@ frame:SetScript("OnEvent", function(_, event)
 			local change = put(PARTICLES, raisedFrom)
 			if change then say("After combat. " .. change .. ".") end
 		end
-		raisedFrom = nil
 	else
 		arrived = true
 	end
