@@ -61,3 +61,7 @@ Managed settings: clutter density and radius, particles, shadows, environment de
 ```
 lua5.1 test.lua
 ```
+
+## License
+
+[MIT](LICENSE)

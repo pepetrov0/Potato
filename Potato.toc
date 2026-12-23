@@ -2,6 +2,6 @@
 ## Title: Potato
 ## Notes: Loads graphics settings per location, saves them when you say so, and lowers particles in combat when FPS drops.
 ## Author: Petar Petrov
-## Version: 3.0.0
+## Version: 3.0.1
 ## SavedVariables: PotatoDB
 Potato.lua
