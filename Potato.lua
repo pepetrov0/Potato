@@ -1,6 +1,7 @@
 -- Potato: your graphics settings for the open world and for instances. Loaded on entering either, after combat and on /reload;
 -- saved only when you say so.
 local ASK_AGAIN = 60 -- seconds before asking again to raise view distance
+local AFTER_DEATH = 300 -- seconds before asking to raise view distance after releasing from an instance
 local COMBAT_PAUSE = 60 -- no loading screen this soon after a fight
 local TAG = "|cff33ff99Potato|r"
 
@@ -193,6 +194,7 @@ end
 
 local function arrive()
 	here = profile()
+	if UnitIsDeadOrGhost("player") then nextAsk = GetTime() + AFTER_DEATH end
 	apply(wanted(), "Loaded the settings for " .. NAMES[here])
 end
 

@@ -43,7 +43,7 @@ Managed settings: clutter density and radius, particles, shadows, environment de
 
 - Change a setting and Potato asks whether to save it for the open world or for instances, whichever you are in. Nothing is saved without a yes.
 - The saved settings load on entering or leaving a raid or battleground, after every fight and on `/reload`; an unsaved change lasts until then.
-- If the saved view distance is higher than the current one, Potato asks before raising it, asks again after a minute if you decline, and waits out combat plus the minute after it.
+- If the saved view distance is higher than the current one, Potato asks before raising it (5 minutes later if you left a raid by releasing your spirit), asks again after a minute if you decline, and waits out combat plus the minute after it.
 
 > [!TIP]
 > Lowering view distance needs no question, only raising it does.

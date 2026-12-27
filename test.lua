@@ -11,6 +11,8 @@ function SetCVar(n, v)
 end
 local instance = "none"
 function IsInInstance() return instance ~= "none", instance end
+local dead = false
+function UnitIsDeadOrGhost() return dead end
 function GetTime() return now end
 function InCombatLockdown() return combat end
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, t) chat[#chat + 1] = t end }
@@ -110,4 +112,7 @@ go("raid"); assert(v("farclip") == 727)
 chat = {}; slash(""); assert(chat[1]:find("Settings for instances.", 1, true), chat[1])
 assert(chat[1]:find("View distance: 727", 1, true), chat[1])
 slash("off"); assert(v("farclip") == 1277)
+-- released to a graveyard after a wipe: asked five minutes later
+slash("on"); popups = 0; dead = true; go("none"); dead = false
+run(290); assert(popups == 0, "not right after a wipe"); run(10); assert(popups == 1)
 print("ok")
