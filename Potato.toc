@@ -2,6 +2,6 @@
 ## Title: Potato
 ## Notes: Separate graphics settings for the open world and instances, and saves them when you say so.
 ## Author: Petar Petrov
-## Version: 3.0.1
+## Version: 4.0.0
 ## SavedVariables: PotatoDB
 Potato.lua
