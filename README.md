@@ -1,18 +1,16 @@
 # 🥔 Potato
 
-> Graphics settings per location for World of Warcraft: Wrath of the Lich King (3.3.5a)
+> Separate graphics settings for the open world and instances in World of Warcraft: Wrath of the Lich King (3.3.5a)
 
 [Features](#features) • [Installation](#installation) • [Usage](#usage) • [How it works](#how-it-works)
 
-Potato remembers the graphics settings you want in each place. Set them once where you
-stand, and they come back whenever you return. In combat inside instances it lowers particles
-only if your FPS drops, then puts them back.
+Potato keeps two sets of graphics settings, one for the open world and one for instances, and
+switches between them for you.
 
 ## Features
 
-- 📍 **Per-location settings** – saved per subzone, plus group size (solo, party, 10 or 25 raid) inside instances, with the zone as fallback; changes cover the whole zone by default, or only the subzone with `/potato scope subzone`
-- ✋ **You stay in charge** – change a setting and Potato asks whether to save it for that place; nothing is saved without a yes
-- ⚔️ **Combat particles** – in instances only, lowered when FPS drops, the place's settings are loaded again when the fight ends
+- 📍 **Two profiles** – open world (including 5-man dungeons and arenas), and instances (raids, battlegrounds)
+- ✋ **You stay in charge** – change a setting and Potato asks whether to save it for where you are; nothing is saved without a yes
 - 🖼 **View distance asks first** – raising it shows a loading screen, so Potato asks and never does it in or just after combat
 
 Managed settings: clutter density and radius, particles, shadows, environment detail, view distance.
@@ -26,7 +24,10 @@ Managed settings: clutter density and radius, particles, shadows, environment de
    ```
 
 2. Restart the game client.
-3. Set your graphics the way you like them and type `/potato snap` to save them as your baseline.
+3. Set your graphics the way you like them before the first login with Potato: both profiles start from them.
+
+> [!IMPORTANT]
+> Upgrading from 3.x: your baseline starts both profiles, and per-place settings are deleted.
 
 > [!NOTE]
 > Requires the WotLK 3.3.5a client (interface version 30300).
@@ -35,23 +36,14 @@ Managed settings: clutter density and radius, particles, shadows, environment de
 
 | Command | Description |
 |---|---|
-| `/potato` | Show the settings saved for this place |
-| `/potato snap` | Save the current settings as the baseline |
-| `/potato forget` | Drop this place's settings |
-| `/potato forget all` | Drop every place's settings |
-| `/potato scope zone` \| `subzone` | Whether a change applies to the whole zone (default) or only its subzone |
-| `/potato group N` | Only lower particles with N or more players in the group, yourself included (default 0: always) |
-| `/potato log` | Print again the details of the last time something else kept changing particles |
-| `/potato on` \| `off` | Start or stop; `off` restores the baseline |
+| `/potato` | Show the settings saved for where you are |
+| `/potato on` \| `off` | Start or stop; `off` restores the open world settings |
 
 ## How it works
 
-- Change a setting and Potato asks whether to save it, by default for the whole zone (the zone's other subzones of the same group size are then forgotten); `/potato scope subzone` keeps it to the subzone. Nothing is saved without a yes.
-- A place's saved settings load on arrival, after every fight and on `/reload`; an unsaved change lasts until then.
-- Arriving at a place loads its settings, else the zone's, else the baseline.
-- In combat, inside instances only, particles change: nothing at 60 FPS or above, one level at a time from 30 to 60, straight to the lowest below 30. The place's settings are loaded again afterwards.
-- If something else changes particles twice in one fight, Potato says so, leaves them alone until the next fight, and prints a report to chat (`/potato log` repeats it).
-- If a place's view distance is higher than the current one, Potato asks before raising it, asks again after a minute if you decline, and waits out combat plus the minute after it.
+- Change a setting and Potato asks whether to save it for the open world or for instances, whichever you are in. Nothing is saved without a yes.
+- The saved settings load on entering or leaving a raid or battleground, after every fight and on `/reload`; an unsaved change lasts until then.
+- If the saved view distance is higher than the current one, Potato asks before raising it, asks again after a minute if you decline, and waits out combat plus the minute after it.
 
 > [!TIP]
 > Lowering view distance needs no question, only raising it does.
